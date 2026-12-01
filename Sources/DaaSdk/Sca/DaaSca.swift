@@ -40,7 +40,7 @@ import Foundation
 /// ```swift
 /// let sca = DaaSca(configuration: try DaaScaConfiguration(
 ///     environment: .production,
-///     redirectURI: "com.example.app.sca://callback"
+///     redirectURI: "https://app.example.com/sca/callback"
 /// ))
 /// // Your backend opens the challenge, keeps its challengeId against the
 /// // transfer, and returns only the frameToken.

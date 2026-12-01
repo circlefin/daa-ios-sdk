@@ -155,11 +155,11 @@ public struct DaaScaCapabilities: Equatable, Sendable {
     public let surface: DaaScaSurface
 
     /// Whether this OS can hand the configured redirect URI back to the
-    /// session. A custom scheme always can; an `https` callback needs iOS
-    /// 17.4 (a configuration that needs it is refused at construction on
-    /// older versions). This cannot see the `webcredentials` Associated
-    /// Domains entitlement an `https` callback also needs, so `true` for
-    /// `https` is necessary, not sufficient.
+    /// session. An `https` callback needs iOS 17.4 (a configuration that
+    /// needs it is refused at construction on older versions); a custom
+    /// scheme Circle registered earlier always can. This cannot see the
+    /// `webcredentials` Associated Domains entitlement an `https` callback
+    /// also needs, so `true` for `https` is necessary, not sufficient.
     public let callbackSupported: Bool
 
     /// Whether the OS is recent enough for passkeys in the session (iOS 16+).

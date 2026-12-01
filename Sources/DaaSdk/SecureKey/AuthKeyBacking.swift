@@ -26,6 +26,10 @@ struct AuthKeyDescriptor: Hashable, Sendable {
     /// before the backend runs any Keychain call. `nil` is only reachable on
     /// the macOS host/test process.
     let accessGroup: String?
+    /// The identity's environment. The backend reads it to decide whether a
+    /// Simulator AuthKey is allowed; see
+    /// `SecureEnclaveAuthKeyBackend.requireSupportedRuntime(environment:onSimulator:)`.
+    let environment: DaaEnvironment
 
     /// Whether this platform forbids an unscoped AuthKey query. True on iOS,
     /// where a query or add that omits `kSecAttrAccessGroup` could read or
@@ -135,6 +139,28 @@ protocol AuthKeyBacking: AnyObject, Sendable {
         descriptor: AuthKeyDescriptor,
         protection: DaaAuthKeyProtection
     ) async throws -> AuthKeyRestoredRegistration?
+
+    /// Apply `change` to the add-a-device code secrets stored for the key
+    /// under the tag, and store the result if it differs. Never prompts.
+    ///
+    /// A stored record that does not decode, or that belongs to another key,
+    /// reads as no secrets. The read and the write are one step against other
+    /// calls in this process and conditional against other processes: if the
+    /// record changed in between, `change` runs again on what is there now.
+    ///
+    /// - Parameter expectedKeyBinding: The key the caller resolved, or `nil`
+    ///   for whichever key is under the tag.
+    /// - Throws: `keyNotFound` when there is no key, or it is not the key
+    ///   `expectedKeyBinding` names; nothing is written then.
+    func updateCodeSecrets<Output: Sendable>(
+        descriptor: AuthKeyDescriptor,
+        expectedKeyBinding: String?,
+        _ change: @escaping @Sendable (inout AuthKeyCodeSecrets) throws -> Output
+    ) async throws -> Output
+
+    /// Delete every metadata record for the descriptor, including the code
+    /// secret, then the key. Succeeds when nothing exists.
+    func deleteKeyAndMetadata(descriptor: AuthKeyDescriptor) async throws
 
     func publicKeyX963(
         descriptor: AuthKeyDescriptor,

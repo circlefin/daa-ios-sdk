@@ -14,15 +14,22 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-/// The entire Face ID / Touch ID prompt text for a signature, derived from the
-/// validated operation. The caller supplies no prompt text at all: any text a
-/// caller could set, however validated, could describe a different operation
-/// from the one being signed or imitate this line. The operation is shown as
-/// the human-readable `authorizationLabel`, never the raw wire discriminator.
+/// The Face ID / Touch ID prompt text for an operation without request-specific
+/// context. The caller supplies no prompt text at all: any text a caller could
+/// set, however validated, could describe a different operation from the one
+/// being signed or imitate this line. The operation is shown as the
+/// human-readable `authorizationLabel`, never the raw wire discriminator.
 ///
 /// The text is English only, and the caller never sets it.
 func operationAuthorizationPrompt(
     operation: DeviceAuthorizationInputValidator.Operation
 ) -> String {
     "Authorizing: \(operation.authorizationLabel)"
+}
+
+/// The approval prompt, with the six-digit matching code the user already
+/// typed shown as `(482 913)`. The format matches `daa-android-sdk`.
+func deviceApprovalAuthorizationPrompt(matchingCode: String) -> String {
+    let label = operationAuthorizationPrompt(operation: .approveDevice)
+    return "\(label) (\(matchingCode.prefix(3)) \(matchingCode.suffix(3)))"
 }
