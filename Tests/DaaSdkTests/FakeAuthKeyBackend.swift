@@ -23,6 +23,7 @@ struct FakeAuthKeySnapshot: Sendable {
     let registrationStateCount: Int
     let acknowledgementCount: Int
     let upsertCount: Int
+    let deleteCount: Int
     let registeredKeyCount: Int
     /// Keys minted so far. Each one has a distinct key binding.
     let mintCount: Int
@@ -37,12 +38,24 @@ struct FakeAuthKeySnapshot: Sendable {
 enum FakeAuthKeyHoldPoint: Hashable, Sendable {
     /// After `registeredKey` has read its result, before it returns it.
     case registeredKey
+    /// When `resolveOrCreate` is called, before it finds or mints a key.
+    case beforeResolving
     /// After `resolveOrCreate` has minted or found the key, before it returns.
     case resolveOrCreate
     /// After `registrationState` has read its result, before it returns it.
     case registrationState
     /// When `upsertRegistration` is called, before it checks the key or writes.
     case upsertRegistration
+    /// When `deleteKeyAndMetadata` is called, before it deletes anything.
+    case beforeDeletingKey
+    /// After `deleteKeyAndMetadata` has deleted everything, before it returns,
+    /// as a call queued behind a serialized delete would observe it.
+    case afterDeletingKey
+    /// After `publicKeyX963` has checked the key and read its public key,
+    /// before it returns it.
+    case publicKeyX963
+    /// After `updateCodeSecrets` has written its result, before it returns.
+    case codeSecret
 }
 
 actor FakeAuthKeyBackend: AuthKeyBacking {
@@ -58,7 +71,11 @@ actor FakeAuthKeyBackend: AuthKeyBacking {
     /// The ids an upsert recorded. A registered descriptor without an entry
     /// models a `v2` record that acknowledges the key without ids.
     private var registrationRecords: [AuthKeyDescriptor: DaaRegisteredAuthKey] = [:]
+    /// Code secret items, read and written by the real record logic so a
+    /// test can plant one that does not decode or belongs to another key.
+    private var codeSecretStores: [AuthKeyDescriptor: InMemoryCodeSecretItemStore] = [:]
     private var registeredKeyErrors: [DaaSecureKeyError] = []
+    private var deleteErrors: [DaaSecureKeyError] = []
     private var resolveErrors: [DaaSecureKeyError]
     private var registrationStateErrors: [DaaSecureKeyError]
     private var registrationErrors: [DaaSecureKeyError]
@@ -66,6 +83,7 @@ actor FakeAuthKeyBackend: AuthKeyBacking {
     private var registrationStateCount = 0
     private var acknowledgementCount = 0
     private var upsertCount = 0
+    private var deleteCount = 0
     private var registeredKeyCount = 0
     private var lastProtection: DaaAuthKeyProtection?
     private var lastResolveDescriptor: AuthKeyDescriptor?
@@ -97,6 +115,7 @@ actor FakeAuthKeyBackend: AuthKeyBacking {
         resolveCount += 1
         lastProtection = protection
         lastResolveDescriptor = descriptor
+        await pauseIfHeld(.beforeResolving)
         if !resolveErrors.isEmpty {
             throw resolveErrors.removeFirst()
         }
@@ -186,11 +205,47 @@ actor FakeAuthKeyBackend: AuthKeyBacking {
         return restored
     }
 
+    func deleteKeyAndMetadata(descriptor: AuthKeyDescriptor) async throws {
+        deleteCount += 1
+        await pauseIfHeld(.beforeDeletingKey)
+        // As the Secure Enclave backend's serial executor does, a cancelled
+        // caller never reaches the delete.
+        try Task.checkCancellation()
+        if !deleteErrors.isEmpty {
+            throw deleteErrors.removeFirst()
+        }
+        keyBindings[descriptor] = nil
+        registeredDescriptors.remove(descriptor)
+        registrationRecords[descriptor] = nil
+        codeSecretStores[descriptor] = nil
+        await pauseIfHeld(.afterDeletingKey)
+    }
+
+    func updateCodeSecrets<Output: Sendable>(
+        descriptor: AuthKeyDescriptor,
+        expectedKeyBinding: String?,
+        _ change: @escaping @Sendable (inout AuthKeyCodeSecrets) throws -> Output
+    ) async throws -> Output {
+        let store = codeSecretStore(for: descriptor)
+        let output = try AuthKeyCodeSecretStore.update(store, keyBinding: {
+            guard let keyBinding = keyBindings[descriptor] else {
+                throw DaaSecureKeyError.keyNotFound
+            }
+            if let expectedKeyBinding {
+                try requireKey(descriptor, binding: expectedKeyBinding)
+            }
+            return keyBinding
+        }, change)
+        await pauseIfHeld(.codeSecret)
+        return output
+    }
+
     func publicKeyX963(
         descriptor: AuthKeyDescriptor,
         expectedKeyBinding: String
     ) async throws -> Data {
         try requireKey(descriptor, binding: expectedKeyBinding)
+        await pauseIfHeld(.publicKeyX963)
         return publicKeyX963
     }
 
@@ -219,6 +274,7 @@ actor FakeAuthKeyBackend: AuthKeyBacking {
         // previous key's side records.
         registeredDescriptors.remove(descriptor)
         registrationRecords[descriptor] = nil
+        codeSecretStores[descriptor] = nil
         return keyBinding
     }
 
@@ -237,6 +293,27 @@ actor FakeAuthKeyBackend: AuthKeyBacking {
         keyBindings.removeAll()
         registeredDescriptors.removeAll()
         registrationRecords.removeAll()
+        codeSecretStores.removeAll()
+    }
+
+    /// The raw code secret record stored for `descriptor`, if any.
+    func codeSecretRecord(for descriptor: AuthKeyDescriptor) -> Data? {
+        codeSecretStores[descriptor]?.item?.value
+    }
+
+    /// Store `record` as the code secret record for `descriptor`, as another
+    /// SDK version or a corrupted Keychain item would.
+    func plantCodeSecretRecord(_ record: Data, for descriptor: AuthKeyDescriptor) {
+        codeSecretStore(for: descriptor).item = CodeSecretItem(value: record, revision: nil)
+    }
+
+    private func codeSecretStore(for descriptor: AuthKeyDescriptor) -> InMemoryCodeSecretItemStore {
+        if let store = codeSecretStores[descriptor] {
+            return store
+        }
+        let store = InMemoryCodeSecretItemStore()
+        codeSecretStores[descriptor] = store
+        return store
     }
 
     /// Suspend the next call that reaches `point` until `release(_:)`.
@@ -280,9 +357,20 @@ actor FakeAuthKeyBackend: AuthKeyBacking {
         }
     }
 
+    /// How many keys currently exist, across every tag.
+    func keyCount() -> Int {
+        keyBindings.count
+    }
+
     /// Makes the next `registeredKey` throw `error`.
     func failNextRegisteredKey(with error: DaaSecureKeyError) {
         registeredKeyErrors.append(error)
+    }
+
+    /// Makes the next `deleteKeyAndMetadata` throw `error` before it deletes
+    /// anything, as a locked device does.
+    func failNextDelete(with error: DaaSecureKeyError) {
+        deleteErrors.append(error)
     }
 
     /// Makes the next `resolveOrCreate` throw `error`, after any earlier
@@ -297,6 +385,7 @@ actor FakeAuthKeyBackend: AuthKeyBacking {
             registrationStateCount: registrationStateCount,
             acknowledgementCount: acknowledgementCount,
             upsertCount: upsertCount,
+            deleteCount: deleteCount,
             registeredKeyCount: registeredKeyCount,
             mintCount: mintCount,
             lastProtection: lastProtection,

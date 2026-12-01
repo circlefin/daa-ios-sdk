@@ -225,6 +225,17 @@ private actor CancellingAuthKeyBackend: AuthKeyBacking {
         nil
     }
 
+    func deleteKeyAndMetadata(descriptor _: AuthKeyDescriptor) async throws {}
+
+    func updateCodeSecrets<Output: Sendable>(
+        descriptor _: AuthKeyDescriptor,
+        expectedKeyBinding _: String?,
+        _ change: @escaping @Sendable (inout AuthKeyCodeSecrets) throws -> Output
+    ) async throws -> Output {
+        var secrets = AuthKeyCodeSecrets()
+        return try change(&secrets)
+    }
+
     func publicKeyX963(
         descriptor _: AuthKeyDescriptor,
         expectedKeyBinding _: String
@@ -318,6 +329,17 @@ private actor WaitableResolutionBackend: AuthKeyBacking {
         protection _: DaaAuthKeyProtection
     ) async throws -> AuthKeyRestoredRegistration? {
         nil
+    }
+
+    func deleteKeyAndMetadata(descriptor _: AuthKeyDescriptor) async throws {}
+
+    func updateCodeSecrets<Output: Sendable>(
+        descriptor _: AuthKeyDescriptor,
+        expectedKeyBinding _: String?,
+        _ change: @escaping @Sendable (inout AuthKeyCodeSecrets) throws -> Output
+    ) async throws -> Output {
+        var secrets = AuthKeyCodeSecrets()
+        return try change(&secrets)
     }
 
     func publicKeyX963(

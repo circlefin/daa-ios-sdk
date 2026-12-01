@@ -132,13 +132,17 @@ final class AuthKeyAccessGroupProbeTests: XCTestCase {
     }
 
     func testIOSRejectsAnUnscopedDescriptorBeforeAnyKeychainCall() throws {
-        let unscoped = AuthKeyDescriptor(applicationTag: Data("tag".utf8), accessGroup: nil)
+        let unscoped = AuthKeyDescriptor(applicationTag: Data("tag".utf8), accessGroup: nil, environment: .sandbox)
         XCTAssertThrowsError(try unscoped.requireExplicitAccessGroup(required: true)) { error in
             XCTAssertEqual(error as? DaaSecureKeyError, .keyAccessFailed)
         }
         XCTAssertNoThrow(try unscoped.requireExplicitAccessGroup(required: false))
 
-        let scoped = AuthKeyDescriptor(applicationTag: Data("tag".utf8), accessGroup: Self.ownGroup)
+        let scoped = AuthKeyDescriptor(
+            applicationTag: Data("tag".utf8),
+            accessGroup: Self.ownGroup,
+            environment: .sandbox
+        )
         XCTAssertNoThrow(try scoped.requireExplicitAccessGroup(required: true))
     }
 

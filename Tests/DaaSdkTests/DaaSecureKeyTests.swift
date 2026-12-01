@@ -524,7 +524,9 @@ extension DaaSecureKeyTests {
         [
             DeviceAuthorizationFixture.transferPayload(),
             DeviceAuthorizationFixture.withdrawalPayload(),
-            DeviceAuthorizationFixture.createAccountPayload()
+            DeviceAuthorizationFixture.contractExecutionPayload(),
+            DeviceAuthorizationFixture.createAccountPayload(),
+            DeviceAuthorizationFixture.denyDevicePayload()
         ]
     }
 }

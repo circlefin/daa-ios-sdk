@@ -42,6 +42,7 @@ enum DeviceAuthorizationFixture {
     private static func postPayload(
         discriminator: String,
         canonicalPath: String,
+        schemaVersion: Int64 = 1,
         nowEpochSeconds: Int64
     ) -> [String: Any] {
         [
@@ -54,7 +55,7 @@ enum DeviceAuthorizationFixture {
             "idempotency_key": "01234567-89ab-cdef-0123-456789abcdef",
             "jti": "11111111-1111-4111-8111-111111111111",
             "method": "POST",
-            "schema_version": 1
+            "schema_version": schemaVersion
         ]
     }
 
@@ -104,12 +105,48 @@ enum DeviceAuthorizationFixture {
         )
     }
 
+    static func contractExecutionPayload(
+        nowEpochSeconds: Int64 = Int64(Date().timeIntervalSince1970)
+    ) -> [String: Any] {
+        postPayload(
+            discriminator: "contract_execution",
+            canonicalPath: "/v1/accounts/contractExecutions",
+            nowEpochSeconds: nowEpochSeconds
+        )
+    }
+
     static func registerDeviceKeyPayload(
         nowEpochSeconds: Int64 = Int64(Date().timeIntervalSince1970)
     ) -> [String: Any] {
         postPayload(
             discriminator: "register_device_key",
-            canonicalPath: "/v1/accounts/auth/deviceKeyRegistration",
+            canonicalPath: "/v1/accounts/auth/keys",
+            schemaVersion: 3,
+            nowEpochSeconds: nowEpochSeconds
+        )
+    }
+
+    /// `approve_device` claims committing to `bodySHA256`, the base64url
+    /// SHA-256 of the exact approval body.
+    static func approveDevicePayload(
+        bodySHA256: String,
+        nowEpochSeconds: Int64 = Int64(Date().timeIntervalSince1970)
+    ) -> [String: Any] {
+        var payload = postPayload(
+            discriminator: "approve_device",
+            canonicalPath: "/v1/accounts/auth/deviceApprovals",
+            nowEpochSeconds: nowEpochSeconds
+        )
+        payload["body_sha256"] = bodySHA256
+        return payload
+    }
+
+    static func denyDevicePayload(
+        nowEpochSeconds: Int64 = Int64(Date().timeIntervalSince1970)
+    ) -> [String: Any] {
+        postPayload(
+            discriminator: "deny_device",
+            canonicalPath: "/v1/accounts/auth/deviceApprovals/deny",
             nowEpochSeconds: nowEpochSeconds
         )
     }

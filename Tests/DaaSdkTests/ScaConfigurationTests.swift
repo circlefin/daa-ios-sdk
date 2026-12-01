@@ -220,7 +220,7 @@ final class ScaConfigurationTests: XCTestCase {
         XCTAssertThrowsError(try configuration(redirectURI: Self.redirect, httpsCallbackAvailable: false)) {
             XCTAssertEqual($0 as? DaaScaConfigurationError, .httpsCallbackUnavailable)
         }
-        // A custom scheme is the default and works on every supported version.
+        // A custom scheme registered before https-only still works on every supported version.
         XCTAssertNoThrow(try configuration(redirectURI: "acme://sca-callback", httpsCallbackAvailable: false))
         XCTAssertNoThrow(try configuration(redirectURI: Self.redirect, httpsCallbackAvailable: true))
     }

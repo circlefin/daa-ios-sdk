@@ -72,14 +72,14 @@ enum RegistrationAuthorizationFixture {
         [
             "aud": "circle-digital-asset-accounts",
             "body_sha256": Base64URL.encode(Data(repeating: 0xAB, count: 32)),
-            "canonical_path": "/v1/accounts/auth/deviceKeyRegistration",
-            "discriminator": "device_key_registration.v1",
+            "canonical_path": "/v1/accounts/auth/keys",
+            "discriminator": "register_device_key",
             "exp": nowEpochSeconds + 300,
             "iat": nowEpochSeconds,
             "idempotency_key": "01234567-89ab-cdef-0123-456789abcdef",
             "jti": "11111111-1111-4111-8111-111111111111",
             "method": "POST",
-            "schema_version": 1
+            "schema_version": 3
         ]
     }
 

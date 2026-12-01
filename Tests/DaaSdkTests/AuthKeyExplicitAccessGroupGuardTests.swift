@@ -29,7 +29,8 @@ final class AuthKeyExplicitAccessGroupGuardTests: XCTestCase {
 
     private let unscoped = AuthKeyDescriptor(
         applicationTag: Data("tag".utf8),
-        accessGroup: nil
+        accessGroup: nil,
+        environment: .sandbox
     )
 
     // MARK: - SecureEnclaveAuthKeyBackend entry points
@@ -88,6 +89,13 @@ final class AuthKeyExplicitAccessGroupGuardTests: XCTestCase {
                 descriptor: self.unscoped,
                 protection: .userPresence
             )
+        }
+    }
+
+    func testBackendDeleteRejectsAnUnscopedDescriptor() async {
+        let backend = SecureEnclaveAuthKeyBackend(requiresExplicitAccessGroup: true)
+        await assertKeyAccessFailed {
+            try await backend.deleteKeyAndMetadata(descriptor: self.unscoped)
         }
     }
 

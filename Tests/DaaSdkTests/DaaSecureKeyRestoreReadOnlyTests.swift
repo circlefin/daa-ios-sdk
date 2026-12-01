@@ -45,6 +45,7 @@ final class DaaSecureKeyRestoreReadOnlyTests: XCTestCase {
         XCTAssertEqual(after.mintCount, before.mintCount)
         XCTAssertEqual(after.acknowledgementCount, before.acknowledgementCount)
         XCTAssertEqual(after.upsertCount, before.upsertCount)
+        XCTAssertEqual(after.deleteCount, before.deleteCount)
         XCTAssertEqual(after.registrationStateCount, before.registrationStateCount)
         XCTAssertNil(after.lastSignedMessage)
     }

@@ -207,7 +207,8 @@ final class SecureEnclaveAuthKeyBackendTests: XCTestCase {
     func testLookupUsesDataProtectionAccessGroupAndAuthenticationContext() {
         let descriptor = AuthKeyDescriptor(
             applicationTag: Data("tag".utf8),
-            accessGroup: "TEAMID.com.circle.shared"
+            accessGroup: "TEAMID.com.circle.shared",
+            environment: .sandbox
         )
         let context = LAContext()
         let query = SecureEnclaveAuthKeyBackend.keyLookupQuery(
@@ -226,7 +227,8 @@ final class SecureEnclaveAuthKeyBackendTests: XCTestCase {
         let defaultQuery = SecureEnclaveAuthKeyBackend.keyLookupQuery(
             descriptor: AuthKeyDescriptor(
                 applicationTag: Data("default".utf8),
-                accessGroup: nil
+                accessGroup: nil,
+                environment: .sandbox
             )
         )
         XCTAssertNil(defaultQuery[kSecAttrAccessGroup as String])
@@ -373,13 +375,15 @@ final class SecureEnclaveAuthKeyConcurrencyTests: XCTestCase {
         let blockedExecutor = await registry.executor(
             for: AuthKeyDescriptor(
                 applicationTag: Data("blocked".utf8),
-                accessGroup: nil
+                accessGroup: nil,
+                environment: .sandbox
             )
         )
         let independentExecutor = await registry.executor(
             for: AuthKeyDescriptor(
                 applicationTag: Data("independent".utf8),
-                accessGroup: nil
+                accessGroup: nil,
+                environment: .sandbox
             )
         )
         let blockedOperationStarted = expectation(description: "blocked operation started")
@@ -407,11 +411,13 @@ final class SecureEnclaveAuthKeyConcurrencyTests: XCTestCase {
         let registry = AuthKeySigningExecutorRegistry()
         let firstDescriptor = AuthKeyDescriptor(
             applicationTag: Data("first".utf8),
-            accessGroup: nil
+            accessGroup: nil,
+            environment: .sandbox
         )
         let secondDescriptor = AuthKeyDescriptor(
             applicationTag: Data("second".utf8),
-            accessGroup: nil
+            accessGroup: nil,
+            environment: .sandbox
         )
 
         var first: SerialAuthKeyExecutor? = await registry.executor(for: firstDescriptor)
@@ -427,7 +433,8 @@ final class SecureEnclaveAuthKeyConcurrencyTests: XCTestCase {
         _ = await registry.executor(
             for: AuthKeyDescriptor(
                 applicationTag: Data("third".utf8),
-                accessGroup: nil
+                accessGroup: nil,
+                environment: .sandbox
             )
         )
         XCTAssertNil(releasedExecutor)

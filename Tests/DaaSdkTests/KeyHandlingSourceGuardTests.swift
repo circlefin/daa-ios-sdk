@@ -19,8 +19,8 @@ import XCTest
 
 /// Extends `RegistrationSourceGuard`'s absence checks beyond
 /// `Sources/DaaSdk/Registration/` (2 files) to every file directly under
-/// `Sources/DaaSdk/SecureKey/`, `Sources/DaaSdk/AuthKey/`, and
-/// `Sources/DaaSdk/PrepareReceipt/` — the rest of the key-handling surface.
+/// `Sources/DaaSdk/SecureKey/` and `Sources/DaaSdk/AuthKey/` — the rest of the
+/// key-handling surface.
 ///
 /// File names are read from disk with `swiftFileNames(inDirectory:)`, not
 /// hand-listed, so a file added to any of these directories later is covered
@@ -37,8 +37,8 @@ final class KeyHandlingSourceGuardTests: XCTestCase {
 
     // `DaaRegistrationFlowKey`'s deliberate redacted `description` /
     // `debugDescription` lives under Registration/, outside the directories
-    // this test covers. No exception is needed here: none of SecureKey,
-    // AuthKey, or PrepareReceipt may contain either override at all.
+    // this test covers. No exception is needed here: neither SecureKey nor
+    // AuthKey may contain either override at all.
     private static let descriptionTokens = [
         "var description:", "var debugDescription:"
     ]
@@ -49,10 +49,6 @@ final class KeyHandlingSourceGuardTests: XCTestCase {
 
     func testAuthKeyDirectoryLogsNothingAndOverridesNoDescription() throws {
         try assertClean(directory: "AuthKey")
-    }
-
-    func testPrepareReceiptDirectoryLogsNothingAndOverridesNoDescription() throws {
-        try assertClean(directory: "PrepareReceipt")
     }
 
     private func assertClean(
