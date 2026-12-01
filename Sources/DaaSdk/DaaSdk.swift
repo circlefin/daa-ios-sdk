@@ -25,9 +25,9 @@
 ///
 /// `DaaSca` presents Circle's hosted SCA ceremony in
 /// `ASWebAuthenticationSession` and relays its result. It holds no key
-/// material; see "Passkey SCA (strong customer authentication)" in the
-/// package README.
+/// material. See the iOS SDK reference on developers.circle.com
+/// (https://developers.circle.com/sdks/daa/ios-sdk).
 public enum DaaSdk {
     /// The SDK version. Kept in sync with the published package version.
-    public static let version = "0.7.1" // x-release-please-version
+    public static let version = "0.9.0" // x-release-please-version
 }

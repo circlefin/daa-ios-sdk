@@ -293,7 +293,7 @@ final class DaaDeviceAuthorizationSigningInputTests: XCTestCase {
         let accepted = [
             "/v1/accounts",
             "/v1/accounts/auth/context",
-            "/v1/accounts/auth/deviceKeyRegistration",
+            "/v1/accounts/auth/keys",
             "/v1/accounts/transfers",
             "/v1/a-b_c.d~e"               // the unreserved set
         ]

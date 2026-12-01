@@ -111,7 +111,7 @@ enum RegistrationAuthorizationInputValidator {
     }
 
     private enum CanonicalRegistrationPath: String {
-        case deviceKeyRegistration = "/v1/accounts/auth/deviceKeyRegistration"
+        case keys = "/v1/accounts/auth/keys"
     }
 
     private enum Method: String {
@@ -131,8 +131,11 @@ enum RegistrationAuthorizationInputValidator {
         "auth_key_thumbprint", "code_verifier_sha256", "profile_id",
         "registration_handle_sha256"
     ]
-    private static let expectedDiscriminator = "device_key_registration.v1"
-    private static let expectedSchemaVersion: Int64 = 1
+    /// The device key operation on `/v1/accounts/auth/keys`. Both proofs
+    /// name it, and the discriminator, version and path are accepted only
+    /// together.
+    private static let expectedDiscriminator = "register_device_key"
+    private static let expectedSchemaVersion: Int64 = 3
     private static let maximumAuthorizationLifetime: Int64 = 300
     private static let clockSkewLeeway: Int64 = 60
     private static let profileIDLength = 22...256
@@ -275,7 +278,7 @@ enum RegistrationAuthorizationInputValidator {
             return false
         }
         switch path {
-        case .deviceKeyRegistration:
+        case .keys:
             break
         }
         switch method {

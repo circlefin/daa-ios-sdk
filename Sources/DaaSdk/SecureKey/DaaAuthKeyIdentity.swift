@@ -156,7 +156,8 @@ public struct DaaAuthKeyIdentity: Hashable, Sendable {
             applicationTag: applicationTag,
             // Short-circuits: the resolver (and the lock/Keychain I/O behind
             // it) is only reached when keychainAccessGroup is nil.
-            accessGroup: try keychainAccessGroup ?? resolveDefaultAccessGroup()
+            accessGroup: try keychainAccessGroup ?? resolveDefaultAccessGroup(),
+            environment: environment
         )
         // The iOS resolver never returns nil; this keeps a nil-returning
         // resolver from ever producing an unscoped iOS descriptor anyway.

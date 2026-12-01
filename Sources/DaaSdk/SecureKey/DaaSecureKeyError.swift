@@ -46,4 +46,9 @@ public enum DaaSecureKeyError: Error, Equatable, Sendable {
     /// so the proof names a different key. Thrown before any Secure Enclave
     /// signing call.
     case authKeyThumbprintMismatch
+    /// The code the user typed for an `approve_device` signing input is not
+    /// the matching code its approval body and code secret produce, so the
+    /// user may be approving a device other than the one in front of them.
+    /// Thrown before any biometric prompt or Secure Enclave signing call.
+    case matchingCodeMismatch
 }

@@ -21,6 +21,6 @@ import XCTest
 final class DaaSdkTests: XCTestCase {
     /// Smoke test for the package version exposed beside the AuthKey surface.
     func testVersion() {
-        XCTAssertEqual(DaaSdk.version, "0.7.1") // x-release-please-version
+        XCTAssertEqual(DaaSdk.version, "0.9.0") // x-release-please-version
     }
 }

@@ -285,6 +285,58 @@ final class DaaSecureKeyRestoreTests: XCTestCase {
         }
     }
 
+    // MARK: forgetLocalKey()
+
+    func testForgetLocalKeyIsIdempotentAndNextResolutionMints() async throws {
+        let backend = FakeAuthKeyBackend()
+        let key = try Self.key(backend: backend)
+
+        // Nothing to delete yet.
+        try await key.forgetLocalKey()
+
+        _ = try await key.resolveOrCreate()
+        try await key.acknowledgeRegistration(
+            authKeyId: Self.authKeyID,
+            ownerBindingId: Self.ownerBindingID
+        )
+        try await key.forgetLocalKey()
+        try await key.forgetLocalKey()
+
+        let restored = try await key.resolveExisting()
+        XCTAssertNil(restored)
+        await assertThrows(.resolutionRequired) {
+            _ = try await key.thumbprint()
+        }
+        await assertThrows(.resolutionRequired) {
+            _ = try await key.signDeviceAuthorization(
+                signingInput: try DaaDeviceAuthorizationSigningInput(
+                    exactBytes: try DeviceAuthorizationFixture.contextSigningInput()
+                )
+            )
+        }
+
+        let resolution = try await key.resolveOrCreate()
+        XCTAssertEqual(resolution, .created)
+        let snapshot = await backend.snapshot()
+        XCTAssertEqual(snapshot.deleteCount, 3)
+        XCTAssertEqual(snapshot.resolveCount, 2)
+    }
+
+    func testForgetLocalKeyClearsAnAcknowledgementCachedByAnotherActor() async throws {
+        let backend = FakeAuthKeyBackend()
+        let key = try Self.key(backend: backend)
+        _ = try await key.resolveOrCreate()
+        try await key.acknowledgeRegistration(
+            authKeyId: Self.authKeyID,
+            ownerBindingId: Self.ownerBindingID
+        )
+
+        try await Self.key(backend: backend).forgetLocalKey()
+
+        let resolution = try await key.resolveOrCreate()
+        XCTAssertEqual(resolution, .created)
+    }
+
     // MARK: Helpers
 
     private func assertThrows(

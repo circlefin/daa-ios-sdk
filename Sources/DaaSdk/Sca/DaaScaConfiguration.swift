@@ -42,8 +42,9 @@ public enum DaaScaConfigurationError: Error, Equatable, Sendable {
     case invalidRedirectURI
 
     /// `redirectURI` is `https`, which `ASWebAuthenticationSession` can only
-    /// deliver from iOS 17.4 (`Callback.https(host:path:)`). Use a custom
-    /// scheme on older versions; both URIs must be registered with Circle.
+    /// deliver from iOS 17.4 (`Callback.https(host:path:)`). Circle registers
+    /// only `https` callbacks, so offer another approval method on older
+    /// versions.
     case httpsCallbackUnavailable
 
     /// `approveTimeout` or `enrollTimeout` is not finite or is outside
@@ -91,13 +92,13 @@ public struct DaaScaConfiguration: Equatable, Sendable {
     /// registered URI must be identical. The page takes its return target
     /// from the server, never from this value.
     ///
-    /// Use a custom scheme by default: it works on every supported iOS
-    /// version and the session catches it in-process, so the app needs no
-    /// `CFBundleURLTypes` entry or URL handler for it. An `https` callback
-    /// on your app's own domain (requires the `webcredentials`
-    /// Associated Domain, not `applinks`, plus an
-    /// `apple-app-site-association` file on that domain) needs iOS 17.4; on
-    /// older versions it is refused here with `httpsCallbackUnavailable`.
+    /// Use an `https` callback on the distributor's own domain: Circle
+    /// registers only `https` callbacks, because any app can claim a custom
+    /// scheme. It needs the `webcredentials` Associated Domain, not
+    /// `applinks`, plus an `apple-app-site-association` file on that domain,
+    /// and iOS 17.4; on older versions it is refused here with
+    /// `httpsCallbackUnavailable`. A lowercase custom scheme is still
+    /// accepted, so one Circle registered earlier keeps working.
     public let redirectURI: String
 
     /// The ceremony origin, resolved from `environment` unless overridden.

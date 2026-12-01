@@ -41,8 +41,8 @@ public enum DaaEnvironment: String, CaseIterable, Sendable {
 /// pass it to the public `DaaSecureKey.init(identity:protection:)`. The
 /// enforcement is the operation-class gate in `signDeviceAuthorization`,
 /// which refuses every operation outside a short allowlist under
-/// `.deviceUnlocked` (never `create_account`, `transfer`, or `withdrawal`)
-/// before any Secure Enclave signing call.
+/// `.deviceUnlocked` (never `create_account`, `transfer`, `withdrawal`, or
+/// `contract_execution`) before any Secure Enclave signing call.
 public enum DaaAuthKeyProtection: Equatable, Sendable {
     /// The production profile: require an OS-mediated user check.
     case userPresence
@@ -69,9 +69,9 @@ public enum DaaAuthKeyResolution: Hashable, Sendable {
 
 /// One non-exportable P-256 DAA Owner AuthKey backed by the Secure Enclave.
 public actor DaaSecureKey {
-    private let identity: DaaAuthKeyIdentity
+    let identity: DaaAuthKeyIdentity
     private let protection: DaaAuthKeyProtection
-    private let backend: any AuthKeyBacking
+    let backend: any AuthKeyBacking
     /// The last state this actor observed, bound to the exact key it was read
     /// from. A cached `.existing` lets signing skip the state read, so it is
     /// trusted only for that key: the backend refuses to sign with any other
@@ -85,17 +85,38 @@ public actor DaaSecureKey {
     /// `resolveExisting()`. Every later export, acknowledgement, and signature
     /// must use this exact key; a different key under the same tag reports
     /// `keyNotFound`, the same as a wiped one.
-    private var explicitKeyBinding: String?
+    private(set) var explicitKeyBinding: String?
     private var hasCompletedExplicitResolution: Bool {
         explicitKeyBinding != nil
     }
-    /// Bumped by every `resolveOrCreate()` and whenever this actor detects
-    /// that the key under its tag was replaced. Any state read before a
+    /// Bumped by `forgetLocalKey()`. A `resolveOrCreate()` that observes a
+    /// change across its suspension resolved a key that has since been
+    /// deleted, so it must not mark this actor resolved.
+    private var localKeyGeneration: UInt64 = 0
+    /// Bumped by `forgetLocalKey()`, by every `resolveOrCreate()`, and whenever
+    /// this actor detects that the key under its tag was replaced. Any state read before a
     /// suspension is discarded, rather than committed, when this changed while
     /// the read was suspended: the read may describe a key that was replaced
     /// in the meantime.
     private var stateGeneration: UInt64 = 0
+    /// The `forgetLocalKey()` in progress, if any. Resolutions that start
+    /// while it runs wait for it, so none of them can resolve the key it is
+    /// about to delete.
+    private var pendingForget: Task<Void, Error>?
+    /// Every backend resolution still running, by attempt. Unlike
+    /// `resolutionTask`, which a commit or discard can retire while its
+    /// backend call is still running, an entry here is removed only by its own
+    /// task when the call finishes, so a forget can wait for all of them.
+    private var runningBackendResolutions: [UInt64: Task<AuthKeyState, Error>] = [:]
     #if DEBUG
+    /// Test-only: awaited each time a resolution starts waiting for a
+    /// `forgetLocalKey()` in progress, and each time a forget starts waiting
+    /// for a resolution already in flight.
+    private var forgetOrderingObserverForTesting: (@Sendable () async -> Void)?
+    /// Test-only: awaited as the first step of the delete task that
+    /// `forgetLocalKey()` spawns, so a test can let other work reach the
+    /// actor before the delete itself runs.
+    private var forgetTaskStartObserverForTesting: (@Sendable () async -> Void)?
     /// Test-only: awaited each time a caller starts waiting on a shared
     /// resolution, so a test can tell when concurrent callers have coalesced
     /// instead of relying on timing.
@@ -132,11 +153,23 @@ public actor DaaSecureKey {
     /// removal, Keychain reset) is therefore reported as `.created`, so the
     /// caller re-registers, rather than as a stale `.existing`. Concurrent calls
     /// still share one in-flight backend resolution.
+    ///
+    /// - Throws: `operationCancelled` when `forgetLocalKey()` ran while this
+    ///   resolution was in flight; the key it resolved may no longer exist,
+    ///   so call it again.
     public func resolveOrCreate() async throws -> DaaAuthKeyResolution {
         do {
+            await waitForPendingForget()
             stateGeneration &+= 1
+            let keyGeneration = localKeyGeneration
             cachedState = nil
             let resolved = try await ensureResolved()
+            // A forget that ran while this resolution was suspended deleted
+            // the key it describes; report the interruption instead of
+            // marking a deleted key resolved.
+            guard localKeyGeneration == keyGeneration else {
+                throw DaaSecureKeyError.operationCancelled
+            }
             explicitKeyBinding = resolved.keyBinding
             return resolved.resolution
         } catch is CancellationError {
@@ -165,7 +198,7 @@ public actor DaaSecureKey {
             guard state.resolution == .created else {
                 return
             }
-            // A resolution or a detected key replacement during the read may
+            // A forget, a resolution, or a detected key replacement during the read may
             // mean the key this acknowledgement was meant for is gone; never
             // acknowledge a new one.
             guard stateGeneration == generation else {
@@ -228,16 +261,18 @@ public actor DaaSecureKey {
     /// call that fails closed leaves no key behind.
     ///
     /// The SDK sets the whole Face ID / Touch ID prompt text from the validated
-    /// operation (see `operationAuthorizationPrompt`); the caller cannot supply
-    /// or change it.
+    /// operation. An approval input has already checked the user's typed
+    /// matching code against its exact request body and code secret, and its
+    /// prompt shows that code; callers cannot supply or change prompt text.
     public func signDeviceAuthorization(
         signingInput: DaaDeviceAuthorizationSigningInput
     ) async throws -> Data {
         try requireProtectionSufficient(for: signingInput.operation)
         return try await signValidatedBytes(
             signingInput.signingBytes,
-            operation: signingInput.operation,
-            allowsUnacknowledgedKey: signingInput.permitsPendingRegistration
+            allowsUnacknowledgedKey: signingInput.permitsPendingRegistration,
+            authenticationPrompt: signingInput.authenticationPrompt,
+            keyGeneration: await keyGenerationAfterPendingForget()
         )
     }
 
@@ -295,6 +330,10 @@ public actor DaaSecureKey {
         guard signingInput.typ == .deviceAuthorization else {
             throw DaaSecureKeyError.invalidSigningInput
         }
+        // Captured before the thumbprint read, so a forget during that read
+        // stops the signature: the header names the key the read exported,
+        // and a key that replaced it must never sign it.
+        let keyGeneration = await keyGenerationAfterPendingForget()
         guard try await thumbprint() == signingInput.headerJWKThumbprint else {
             throw DaaSecureKeyError.authKeyThumbprintMismatch
         }
@@ -303,8 +342,11 @@ public actor DaaSecureKey {
             // Device Registration Complete is the route for
             // `register_device_key`; the consent prompt names it the same way a
             // `signDeviceAuthorization` call for that operation would.
-            operation: .registerDeviceKey,
-            allowsUnacknowledgedKey: true
+            allowsUnacknowledgedKey: true,
+            authenticationPrompt: operationAuthorizationPrompt(
+                operation: .registerDeviceKey
+            ),
+            keyGeneration: keyGeneration
         )
     }
 
@@ -329,15 +371,25 @@ public actor DaaSecureKey {
         }
     }
 
+    /// - Parameter keyGeneration: The `localKeyGeneration` the caller started
+    ///   from, captured before any read of the key it is about to sign with.
     private func signValidatedBytes(
         _ signingBytes: (Int64) throws -> Data,
-        operation: DeviceAuthorizationInputValidator.Operation,
-        allowsUnacknowledgedKey: Bool
+        allowsUnacknowledgedKey: Bool,
+        authenticationPrompt: String,
+        keyGeneration: UInt64
     ) async throws -> Data {
         do {
+            // A forget since the caller started may still be running.
+            await waitForPendingForget()
             let keyBinding = try await requireSigningAuthority(
                 allowsUnacknowledgedKey: allowsUnacknowledgedKey
             )
+            // A forget since the caller started deleted the key it began
+            // with; never sign with a key that replaced it.
+            guard localKeyGeneration == keyGeneration else {
+                throw DaaSecureKeyError.operationCancelled
+            }
             let der: Data
             do {
                 der = try await backend.signDER(
@@ -346,7 +398,7 @@ public actor DaaSecureKey {
                     message: try signingBytes(
                         Int64(Date().timeIntervalSince1970)
                     ),
-                    authenticationPrompt: operationAuthorizationPrompt(operation: operation)
+                    authenticationPrompt: authenticationPrompt
                 )
             } catch DaaSecureKeyError.keyNotFound {
                 // The key this actor trusted is gone or was replaced; never
@@ -401,7 +453,7 @@ public actor DaaSecureKey {
     }
 
     /// Cache a durable acknowledgement written or read before a suspension,
-    /// unless a resolution or a detected key replacement ran during it.
+    /// unless a forget, a resolution, or a detected key replacement ran during it.
     /// Skipping the cache is always safe: the next operation re-reads durable
     /// state.
     private func commitAcknowledgedRegistration(
@@ -451,6 +503,7 @@ public actor DaaSecureKey {
             }
         }
         resolutionTask = task
+        runningBackendResolutions[attemptID] = task
         return try await finishResolution(task)
     }
 
@@ -458,6 +511,7 @@ public actor DaaSecureKey {
         _ resolved: AuthKeyState,
         attemptID: UInt64
     ) {
+        runningBackendResolutions[attemptID] = nil
         guard resolutionAttemptID == attemptID else {
             return
         }
@@ -466,6 +520,7 @@ public actor DaaSecureKey {
     }
 
     private func discardResolutionTask(attemptID: UInt64) {
+        runningBackendResolutions[attemptID] = nil
         guard resolutionAttemptID == attemptID else {
             return
         }
@@ -533,7 +588,7 @@ extension DaaSecureKey {
     ///   the key now under the tag is a different one, which is what happens
     ///   when another handle deletes the key and mints a new one.
     ///
-    ///   `operationCancelled` when a resolution or a detected key replacement
+    ///   `operationCancelled` when a forget, a resolution, or a detected key replacement
     ///   invalidated every one of `maximumStateReads` reads, so a caller looping on
     ///   `resolveOrCreate()` cannot keep a signer re-reading forever.
     private func durableRegistrationState(refresh: Bool = false) async throws -> AuthKeyState {
@@ -547,7 +602,7 @@ extension DaaSecureKey {
                 descriptor: try identity.descriptor(),
                 protection: protection
             )
-            // A resolution or a detected key replacement while the read was
+            // A forget, a resolution, or a detected key replacement while the read was
             // suspended may mean the key changed, so neither cache nor act on
             // the stale state: read it again.
             if stateGeneration == generation {
@@ -569,7 +624,7 @@ extension DaaSecureKey {
     }
 
     /// How many times `durableRegistrationState()` reads again after a
-    /// concurrent resolution or a detected key replacement invalidated the
+    /// concurrent forget, resolution, or detected key replacement invalidated the
     /// previous read.
     private static let maximumStateReads = 3
 
@@ -637,6 +692,7 @@ extension DaaSecureKey {
     ///   tag is a different one.
     public func resolveExisting() async throws -> DaaRegisteredAuthKey? {
         do {
+            await waitForPendingForget()
             let generation = stateGeneration
             guard let restored = try await backend.registeredKey(
                 descriptor: try identity.descriptor(),
@@ -644,7 +700,7 @@ extension DaaSecureKey {
             ) else {
                 return nil
             }
-            // A resolution or a detected key replacement while this read was
+            // A forget, a resolution, or a detected key replacement while this read was
             // suspended makes the result stale: it may name a deleted key while a new,
             // unregistered one now exists. Report nothing to restore rather
             // than trusting that new key as acknowledged.
@@ -729,8 +785,134 @@ extension DaaSecureKey {
     }
 }
 
+// Deleting the local key. Kept in this file so it can reach the actor's
+// private resolution state.
+extension DaaSecureKey {
+    /// Delete this installation's AuthKey and its local metadata.
+    ///
+    /// This is local only: it does not revoke the key with Circle, which
+    /// still holds the registered public key. Call it when this key must not
+    /// be used again: on an explicit user action, such as signing out of this
+    /// device, or after Circle reports the key as denied or revoked. Deleting
+    /// the key cannot be undone, and the next `resolveOrCreate()` mints a new
+    /// key that must be registered again.
+    ///
+    /// Succeeds when no key exists. When it returns, no key exists for this
+    /// identity that this actor resolved before or during the call:
+    ///
+    /// - Every `resolveOrCreate()` backend call already in flight finishes
+    ///   first, including one whose result the actor no longer caches, and
+    ///   the delete then removes whatever it resolved or minted. Its caller
+    ///   gets `operationCancelled`.
+    /// - A `resolveOrCreate()` or `resolveExisting()` that starts during the
+    ///   call waits for it, then resolves afresh. That wait does not end
+    ///   early if the waiting task is cancelled, and the delete itself always
+    ///   runs to completion once started.
+    /// - A signing call that starts during the call also waits for it. One
+    ///   that was already reading the key or its signing authority when the
+    ///   call started throws `operationCancelled` rather than sign with a key
+    ///   that replaced the deleted one. A signature already awaiting user
+    ///   approval when the call starts may still complete.
+    ///
+    /// Afterwards this actor no longer counts as resolved, as if newly
+    /// created: exporting the key or acknowledging a registration fails with
+    /// `resolutionRequired` until `resolveOrCreate()` is called again. That is
+    /// also true when the delete fails, for example with `deviceLocked`, and
+    /// the key may still exist. As on a new actor, signing still accepts a key
+    /// that is acknowledged, including one a failed delete left behind; call
+    /// `forgetLocalKey()` again before signing if the key must not be used.
+    public func forgetLocalKey() async throws {
+        await waitForPendingForget()
+        // Snapshot and invalidate before spawning the delete, with no
+        // suspension in between: a resolution that resumes before the delete
+        // task first runs must already see the new generation and throw
+        // `operationCancelled`, not report the key being deleted as resolved.
+        // That includes one whose `resolutionTask` slot a commit or discard
+        // already retired.
+        let inFlightResolutions = Array(runningBackendResolutions.values)
+        resetResolutionState()
+        // Unstructured on purpose: once started, the delete always runs to
+        // completion, even if the caller's task is cancelled.
+        let forget = Task {
+            try await self.deleteLocalKey(after: inFlightResolutions)
+        }
+        pendingForget = forget
+        do {
+            try await forget.value
+        } catch is CancellationError {
+            throw DaaSecureKeyError.operationCancelled
+        }
+    }
+
+    /// The body of `forgetLocalKey()`, run as the pending forget.
+    private func deleteLocalKey(
+        after inFlightResolutions: [Task<AuthKeyState, Error>]
+    ) async throws {
+        defer {
+            resetResolutionState()
+            pendingForget = nil
+        }
+        #if DEBUG
+        await forgetTaskStartObserverForTesting?()
+        #endif
+        // Resolutions that started before this forget complete first, so the
+        // delete removes any key they minted rather than racing them.
+        if !inFlightResolutions.isEmpty {
+            #if DEBUG
+            await forgetOrderingObserverForTesting?()
+            #endif
+            for resolution in inFlightResolutions {
+                _ = await resolution.result
+            }
+        }
+        try await backend.deleteKeyAndMetadata(descriptor: try identity.descriptor())
+    }
+
+    /// Wait for any `forgetLocalKey()` in progress, including one started
+    /// while waiting for an earlier one.
+    private func waitForPendingForget() async {
+        while let pendingForget {
+            #if DEBUG
+            await forgetOrderingObserverForTesting?()
+            #endif
+            _ = await pendingForget.result
+        }
+    }
+
+    /// Wait for any forget in progress, then return the key generation a
+    /// signer starts from. A signer that starts during a forget waits for it,
+    /// so it never signs with the key being deleted.
+    private func keyGenerationAfterPendingForget() async -> UInt64 {
+        await waitForPendingForget()
+        return localKeyGeneration
+    }
+
+    /// Forget every cached resolution and retire any in-flight one, so the
+    /// next operation needs `resolveOrCreate()` again.
+    private func resetResolutionState() {
+        localKeyGeneration &+= 1
+        stateGeneration &+= 1
+        resolutionAttemptID &+= 1
+        cachedState = nil
+        resolutionTask = nil
+        explicitKeyBinding = nil
+    }
+}
+
 #if DEBUG
 extension DaaSecureKey {
+    func setForgetOrderingObserverForTesting(
+        _ observer: @escaping @Sendable () async -> Void
+    ) {
+        forgetOrderingObserverForTesting = observer
+    }
+
+    func setForgetTaskStartObserverForTesting(
+        _ observer: @escaping @Sendable () async -> Void
+    ) {
+        forgetTaskStartObserverForTesting = observer
+    }
+
     func setResolutionWaitObserverForTesting(
         _ observer: @escaping @Sendable () async -> Void
     ) {

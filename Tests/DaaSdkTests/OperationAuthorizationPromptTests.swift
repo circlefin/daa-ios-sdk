@@ -24,15 +24,26 @@ import XCTest
 /// the actual Face ID prompt is checked manually on a device.
 final class OperationAuthorizationPromptTests: XCTestCase {
     /// The cross-platform wording table. Both SDKs must produce these exact
-    /// strings; the Android `OperationAuthorizationPromptTest` pins the same six.
+    /// strings; the Android `OperationAuthorizationPromptTest` pins the same
+    /// rows. `approve_device` appends the typed code (see `DeviceApprovalTests`).
     private let table: [(DeviceAuthorizationInputValidator.Operation, String)] = [
         (.transfer, "Authorizing: transfer"),
         (.withdrawal, "Authorizing: withdrawal"),
+        (.contractExecution, "Authorizing: contract execution"),
         (.createAccount, "Authorizing: account creation"),
         (.registerDeviceKey, "Authorizing: device registration"),
         (.completeSocialLogin, "Authorizing: sign-in"),
-        (.getDeviceContext, "Authorizing: device verification")
+        (.getDeviceContext, "Authorizing: device verification"),
+        (.approveDevice, "Authorizing: device approval"),
+        (.denyDevice, "Authorizing: device denial")
     ]
+
+    func testApprovalPromptAppendsGroupedCode() {
+        XCTAssertEqual(
+            deviceApprovalAuthorizationPrompt(matchingCode: "482913"),
+            "Authorizing: device approval (482 913)"
+        )
+    }
 
     func testEveryOperationMapsToItsTablePrompt() {
         for (operation, expected) in table {

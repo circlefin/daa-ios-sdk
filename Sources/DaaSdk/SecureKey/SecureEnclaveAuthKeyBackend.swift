@@ -20,21 +20,27 @@ import LocalAuthentication
 import Security
 
 final class SecureEnclaveAuthKeyBackend: AuthKeyBacking {
-    private static let metadataExecutor = SerialAuthKeyExecutor(
+    static let metadataExecutor = SerialAuthKeyExecutor(
         label: "com.circle.daa.secure-key.metadata"
     )
     private static let signingExecutors = AuthKeySigningExecutorRegistry()
     static let metadataService = "com.circle.daa.authkey.protection.v1"
     static let registrationService = "com.circle.daa.authkey.registration.v1"
 
-    private let requiresExplicitAccessGroup: Bool
+    let requiresExplicitAccessGroup: Bool
+    let onSimulator: Bool
 
-    /// - Parameter requiresExplicitAccessGroup: Only overridden by tests, to
-    ///   exercise the iOS rule on the macOS test host.
+    /// - Parameters:
+    ///   - requiresExplicitAccessGroup: Only overridden by tests, to exercise
+    ///     the iOS rule on the macOS test host.
+    ///   - onSimulator: Only overridden by tests, to exercise the Simulator
+    ///     runtime rule (`requireSupportedRuntime`) on the macOS test host.
     init(
-        requiresExplicitAccessGroup: Bool = AuthKeyDescriptor.requiresExplicitAccessGroup
+        requiresExplicitAccessGroup: Bool = AuthKeyDescriptor.requiresExplicitAccessGroup,
+        onSimulator: Bool = SecureEnclaveAuthKeyBackend.isSimulator
     ) {
         self.requiresExplicitAccessGroup = requiresExplicitAccessGroup
+        self.onSimulator = onSimulator
     }
 
     func resolveOrCreate(
@@ -121,6 +127,26 @@ final class SecureEnclaveAuthKeyBackend: AuthKeyBacking {
         }
     }
 
+    func deleteKeyAndMetadata(descriptor: AuthKeyDescriptor) async throws {
+        try descriptor.requireExplicitAccessGroup(required: requiresExplicitAccessGroup)
+        try await Self.metadataExecutor.run { [self] in
+            // The key goes last. The serial executor orders this only within
+            // one process; an app extension sharing the identity can mint a
+            // replacement and write its records as soon as the key is gone,
+            // so nothing here may run after that point, or it would delete
+            // the replacement's records. Until the key is gone, the other
+            // process finds it and cannot mint. A failure part way leaves
+            // the key unacknowledged or without its protection record. A
+            // handle that re-reads them cannot sign a custody operation, but
+            // one that cached the acknowledgement still can until the key is
+            // gone; the next `forgetLocalKey()` finishes the delete.
+            try deleteCodeSecretRecord(descriptor: descriptor)
+            try deleteRegistration(descriptor: descriptor)
+            try deleteProtection(descriptor: descriptor)
+            try deleteKey(descriptor: descriptor)
+        }
+    }
+
     func signDER(
         descriptor: AuthKeyDescriptor,
         expectedKeyBinding: String,
@@ -150,11 +176,19 @@ final class SecureEnclaveAuthKeyBackend: AuthKeyBacking {
         }
     }
 
+    /// The binding of the key under the tag, or `nil` when there is none.
+    func currentKeyBinding(descriptor: AuthKeyDescriptor) throws -> String? {
+        try loadKey(descriptor: descriptor).map { try keyBinding(for: $0) }
+    }
+
     static func accessControlFlags(
         for protection: DaaAuthKeyProtection
     ) -> SecAccessControlCreateFlags {
         switch protection {
         case .userPresence:
+            // Simulator only, and only for a `.sandbox` identity:
+            // `requireSupportedRuntime(environment:onSimulator:)` refuses `.production`
+            // before any key is created or loaded.
             #if targetEnvironment(simulator)
             return [.privateKeyUsage]
             #else
@@ -246,6 +280,7 @@ private extension SecureEnclaveAuthKeyBackend {
             // side records; a losing racer must preserve the winner's marker.
             try deleteProtection(descriptor: descriptor)
             try deleteRegistration(descriptor: descriptor)
+            try deleteCodeSecretRecord(descriptor: descriptor)
             try saveProtection(
                 protection,
                 descriptor: descriptor,
@@ -439,6 +474,10 @@ private extension SecureEnclaveAuthKeyBackend {
         descriptor: AuthKeyDescriptor,
         authenticationContext: LAContext? = nil
     ) throws -> SecKey? {
+        // Every read path (resolve, registration state, restore, public key,
+        // acknowledge, sign, code secret) loads through here, so this one
+        // check covers every use of an existing key.
+        try requireSupportedRuntime(for: descriptor)
         var query = Self.keyLookupQuery(
             descriptor: descriptor,
             authenticationContext: authenticationContext
@@ -470,6 +509,7 @@ private extension SecureEnclaveAuthKeyBackend {
         descriptor: AuthKeyDescriptor,
         protection: DaaAuthKeyProtection
     ) throws -> SecKey {
+        try requireSupportedRuntime(for: descriptor)
         try requireDevicePasscode()
 
         var accessError: Unmanaged<CFError>?

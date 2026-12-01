@@ -56,7 +56,7 @@ Pod::Spec.new do |s|
   s.ios.deployment_target = '15.0'
   s.swift_version         = '5.9'
   s.module_name           = 'DaaSdk'
-  s.frameworks            = 'Security', 'LocalAuthentication', 'CryptoKit'
+  s.frameworks            = 'Security', 'LocalAuthentication', 'CryptoKit', 'AuthenticationServices'
 
   s.source_files = 'Sources/DaaSdk/**/*.swift'
 

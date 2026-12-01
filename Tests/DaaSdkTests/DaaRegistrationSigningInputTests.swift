@@ -38,7 +38,7 @@ final class DaaRegistrationSigningInputTests: XCTestCase {
         XCTAssertEqual(deviceInput.exactBytes, deviceBytes)
         XCTAssertEqual(
             RegistrationAuthorizationFixture.payload()["canonical_path"] as? String,
-            "/v1/accounts/auth/deviceKeyRegistration"
+            "/v1/accounts/auth/keys"
         )
     }
 
@@ -233,11 +233,11 @@ final class DaaRegistrationSigningInputTests: XCTestCase {
             Data(repeating: 0x22, count: 32)
         )
         var wrongDiscriminator = payload
-        wrongDiscriminator["discriminator"] = "register_device_key"
+        wrongDiscriminator["discriminator"] = "register_passkey"
         var wrongSchemaVersion = payload
         wrongSchemaVersion["schema_version"] = 2
         var stringSchemaVersion = payload
-        stringSchemaVersion["schema_version"] = "1"
+        stringSchemaVersion["schema_version"] = "3"
         var missingDiscriminator = payload
         missingDiscriminator.removeValue(forKey: "discriminator")
 
@@ -334,4 +334,39 @@ final class DaaRegistrationSigningInputTests: XCTestCase {
         return try DaaRegistrationAuthorizationSigningInput(exactBytes: exactBytes)
     }
 
+}
+
+extension DaaRegistrationSigningInputTests {
+    /// Both proofs sign `register_device_key` version 3 on
+    /// `/v1/accounts/auth/keys`. The superseded
+    /// `/v1/accounts/auth/deviceKeyRegistration` operation
+    /// (`device_key_registration.v1`, version 1) is refused in whole and in
+    /// part, for either `typ`.
+    func testRejectsTheSupersededDeviceKeyRegistrationOperation() throws {
+        let deviceHeader = RegistrationAuthorizationFixture.header(
+            typ: RegistrationAuthorizationFixture.deviceTyp
+        )
+        let partialLegacyClaims: [[String: Any]] = [
+            ["canonical_path": "/v1/accounts/auth/deviceKeyRegistration"],
+            ["discriminator": "device_key_registration.v1"],
+            ["schema_version": 1],
+            [
+                "canonical_path": "/v1/accounts/auth/deviceKeyRegistration",
+                "discriminator": "device_key_registration.v1",
+                "schema_version": 1
+            ],
+            ["canonical_path": "/v1/accounts/auth/keys/"],
+            ["canonical_path": "/v1/accounts/auth/Keys"],
+            ["method": "PUT"]
+        ]
+
+        for overrides in partialLegacyClaims {
+            let flow = RegistrationAuthorizationFixture.payload().merging(overrides) { _, new in new }
+            let device = RegistrationAuthorizationFixture.devicePayload().merging(overrides) { _, new in new }
+            assertInvalid(try RegistrationAuthorizationFixture.signingInput(payload: flow))
+            assertInvalid(
+                try RegistrationAuthorizationFixture.signingInput(header: deviceHeader, payload: device)
+            )
+        }
+    }
 }
