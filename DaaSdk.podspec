@@ -34,7 +34,7 @@
 
 Pod::Spec.new do |s|
   s.name     = 'DaaSdk'
-  s.version  = '0.7.1' # x-release-please-version
+  s.version  = '0.9.0' # x-release-please-version
   s.summary  = 'Swift SDK for Circle Digital Asset Accounts (DAA) on iOS.'
   s.description = <<~DESC
     Swift SDK for Circle Digital Asset Accounts (DAA) on iOS 15 and later.
@@ -56,7 +56,7 @@ Pod::Spec.new do |s|
   s.ios.deployment_target = '15.0'
   s.swift_version         = '5.9'
   s.module_name           = 'DaaSdk'
-  s.frameworks            = 'Security', 'LocalAuthentication', 'CryptoKit'
+  s.frameworks            = 'Security', 'LocalAuthentication', 'CryptoKit', 'AuthenticationServices'
 
   s.source_files = 'Sources/DaaSdk/**/*.swift'
 
